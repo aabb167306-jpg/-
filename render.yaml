@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: racing-matchmaking
+    runtime: node
+    plan: free
+    buildCommand: npm ci --prefix server
+    startCommand: npm start --prefix server
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "20"

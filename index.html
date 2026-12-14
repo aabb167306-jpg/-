@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="race-server-url" content="">
+<title>极限赛车</title>
+
+<style>
+*{box-sizing:border-box}
+
+body{
+ margin:0;
+ background:#101827;
+ color:white;
+ font-family:Arial,sans-serif;
+ text-align:center;
+}
+
+h2{margin:12px}
+
+#info{
+ display:flex;
+ justify-content:space-around;
+ padding:12px 4px;
+ font-size:15px;
+}
+
+canvas{
+ width:100%;
+ max-width:480px;
+ height:auto;
+ background:#555;
+ display:block;
+ margin:auto;
+ border:2px solid white;
+}
+
+.controls{
+ max-width:480px;
+ margin:12px auto;
+ display:grid;
+ grid-template-columns:1fr 1fr 1fr;
+ gap:8px;
+ padding:0 10px;
+}
+
+button{
+ padding:17px 4px;
+ border:0;
+ border-radius:12px;
+ font-size:16px;
+ font-weight:bold;
+ background:#26364e;
+ color:white;
+ touch-action:none;
+}
+
+button:disabled{opacity:.65}
+#gas{background:#eab308;color:black}
+#gas.active{background:#16a34a;color:white}
+#brake{background:#dc2626}
+
+#restart{
+ background:#16a34a;
+ color:white;
+ width:90%;
+ max-width:460px;
+ margin-bottom:15px;
+}
+
+#online{max-width:480px;margin:10px auto;padding:10px;background:#17243a;border-radius:12px}
+#online button{width:100%;background:#2563eb;color:white;margin-top:6px}
+#netStatus{font-size:13px;color:#cbd5e1;margin-top:6px}
+</style>
+</head>
+
+<body>
+
+<h2>🏎️ 极限赛车</h2>
+
+<div id="info">
+<span>速度：<b id="speed">0</b></span>
+<span>距离：<b id="distance">0</b></span>
+<span>得分：<b id="score">0</b></span>
+</div>
+
+<div id="online">
+ <div>🌐 全球多人比赛（最多 4 人一场）</div>
+ <button id="matchBtn">🌍 开始全球匹配</button>
+ <div id="netStatus">尚未连接｜单人模式可正常游玩</div>
+</div>
+<canvas id="game" width="480" height="600"></canvas>
+
+<div class="controls">
+<button id="left">◀ 左转</button>
+<button id="gas">🚀 一键加速</button>
+<button id="right">右转 ▶</button>
+<button id="brake">🛑 刹车</button>
+</div>
+
+<button id="restart">🔄 重新开始</button>
+
+<script>
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let player=0;
+let speed=0;
+let distance=0;
+let score=0;
+let road=0;
+let tilt=0;
+let obstacles=[];
+let running=true;
+let last=0;
+let spawn=0;
+let animation=0;
+
+let keys={
+ left:false,
+ right:false,
+ gas:false,
+ brake:false
+};
+
+// 赛车绘制
+function car(x,y,scale,color,angle=0){
+
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.rotate(angle);
+ ctx.scale(scale,scale);
+
+ // 轮胎
+ ctx.fillStyle="#080808";
+ ctx.fillRect(-22,-25,9,24);
+ ctx.fillRect(13,-25,9,24);
+ ctx.fillRect(-22,12,9,24);
+ ctx.fillRect(13,12,9,24);
+
+ // 兰博基尼低趴车身
+ ctx.fillStyle=color;
+ ctx.beginPath();
+ ctx.moveTo(-10,-43);
+ ctx.lineTo(10,-43);
+ ctx.lineTo(19,-25);
+ ctx.lineTo(22,12);
+ ctx.lineTo(16,34);
+ ctx.lineTo(-16,34);
+ ctx.lineTo(-22,12);
+ ctx.lineTo(-19,-25);
+ ctx.closePath();
+ ctx.fill();
+
+ // 前引擎盖
+ ctx.fillStyle="#facc15";
+ ctx.beginPath();
+ ctx.moveTo(-10,-38);
+ ctx.lineTo(10,-38);
+ ctx.lineTo(16,-12);
+ ctx.lineTo(0,-7);
+ ctx.lineTo(-16,-12);
+ ctx.closePath();
+ ctx.fill();
+
+ // 前挡风玻璃
+ ctx.fillStyle="#111827";
+ ctx.beginPath();
+ ctx.moveTo(-14,-10);
+ ctx.lineTo(-9,-27);
+ ctx.lineTo(9,-27);
+ ctx.lineTo(14,-10);
+ ctx.lineTo(0,-4);
+ ctx.closePath();
+ ctx.fill();
+
+ // 车顶
+ ctx.fillStyle="#20242b";
+ ctx.fillRect(-10,-4,20,15);
+
+ // 车灯
+ ctx.fillStyle="#e0f2fe";
+ ctx.fillRect(-17,-38,9,4);
+ ctx.fillRect(8,-38,9,4);
+
+ // 尾灯
+ ctx.fillStyle="#ef2222";
+ ctx.fillRect(-17,27,8,4);
+ ctx.fillRect(9,27,8,4);
+
+ // 后扰流板
+ ctx.fillStyle="#171717";
+ ctx.fillRect(-20,34,40,4);
+
+ ctx.restore();
+}
+
+window.remotePlayers=[];
+window.mySessionId=null;
+window.getRaceSnapshot=()=>({lane:player,speed:speed,distance:distance});
+window.setRacePlayers=(players)=>{window.remotePlayers=players||[];};
+
+// 游戏画面
+function draw(){
+
+ ctx.clearRect(0,0,480,600);
+
+ ctx.fillStyle="#83bde2";
+ ctx.fillRect(0,0,480,145);
+
+ ctx.fillStyle="#397d43";
+ ctx.fillRect(0,145,480,455);
+
+ // 道路
+ ctx.fillStyle="#444";
+
+ ctx.beginPath();
+ ctx.moveTo(190,145);
+ ctx.lineTo(290,145);
+ ctx.lineTo(480,600);
+ ctx.lineTo(0,600);
+ ctx.fill();
+
+ // 道路边线
+ ctx.strokeStyle="white";
+ ctx.lineWidth=5;
+
+ ctx.beginPath();
+ ctx.moveTo(190,145);
+ ctx.lineTo(0,600);
+ ctx.moveTo(290,145);
+ ctx.lineTo(480,600);
+ ctx.stroke();
+
+ // 道路虚线
+ for(let i=0;i<12;i++){
+
+  let y=145+((i*65+road)%455);
+  let p=(y-145)/455;
+  let w=3+p*4;
+
+  ctx.fillStyle="white";
+  ctx.fillRect(240-w/2,y,w,15+p*15);
+ }
+
+ // 障碍物
+ obstacles.forEach(o=>{
+
+  let y=145+o.p*455;
+  let x=240+o.lane*(33+114*o.p);
+
+  car(x,y,.65+o.p*.4,"#ef553d");
+ });
+
+ // 在线其他玩家按相对距离显示在赛道上
+ if(window.remotePlayers){
+  window.remotePlayers.forEach((p)=>{
+   if(p.sessionId!==window.mySessionId){
+    const lane=Number(p.lane)||0;
+    const gap=Number(p.distance)-distance;
+    const y=Math.max(175,Math.min(565,495-gap*7));
+    const scale=.65+((y-145)/455)*.45;
+    car(240+lane*135,y,scale,"#38bdf8",0);
+   }
+  });
+ }
+
+ // 玩家赛车
+ car(
+  240+player*135,
+  495,
+  1.1,
+  "#facc15",
+  tilt
+ );
+
+ // 高速特效
+ if(speed>120){
+
+  ctx.fillStyle="#ffffff66";
+
+  for(let i=0;i<12;i++){
+
+   let x=(i*83+road*2)%480;
+   let y=(i*97+road*4)%455+145;
+
+   ctx.fillRect(x,y,2,18);
+  }
+ }
+}
+
+// 游戏结束
+function finish(){
+
+ running=false;
+ keys.gas=false;
+
+ updateGasButton();
+
+ cancelAnimationFrame(animation);
+
+ alert("比赛结束！得分："+score);
+}
+
+// 游戏主循环
+function update(t){
+
+ if(!running)return;
+
+ let dt=Math.min((t-last)/16.67,2)||1;
+
+ last=t;
+
+ // 一键加速
+ if(keys.gas){
+  speed+=2*dt;
+ }else{
+  speed-=0.6*dt;
+ }
+
+ // 刹车
+ if(keys.brake){
+  speed-=3*dt;
+ }
+
+ speed=Math.max(0,Math.min(220,speed));
+
+ // 左右移动
+ if(keys.left)player-=0.035*dt;
+ if(keys.right)player+=0.035*dt;
+
+ player=Math.max(-1.3,Math.min(1.3,player));
+
+ // 车身倾斜
+ let target=keys.gas?-0.16:0;
+
+ tilt+=(target-tilt)*0.12*dt;
+
+ // 道路动画
+ road+=speed*0.12*dt;
+
+ // 距离和分数
+ distance+=speed*0.035*dt;
+ score=Math.floor(distance*2);
+
+ // 生成障碍物
+ spawn+=dt;
+
+ if(spawn>65){
+
+  spawn=0;
+
+  obstacles.push({
+   lane:(Math.floor(Math.random()*3)-1)*0.72,
+   p:-0.1
+  });
+ }
+
+ // 障碍物移动
+ obstacles.forEach(o=>{
+  o.p+=(0.003+speed*0.000025)*dt;
+ });
+
+ obstacles=obstacles.filter(o=>o.p<1.2);
+
+ // 碰撞检测
+ for(let o of obstacles){
+
+  if(
+   o.p>0.8 &&
+   o.p<0.98 &&
+   Math.abs(o.lane-player)<0.3
+  ){
+
+   finish();
+   return;
+  }
+ }
+
+ // 更新数据
+ document.getElementById("speed").textContent=
+ Math.floor(speed);
+
+ document.getElementById("distance").textContent=
+ Math.floor(distance);
+
+ document.getElementById("score").textContent=
+ score;
+
+ draw();
+
+ animation=requestAnimationFrame(update);
+}
+
+// 更新加速按钮
+function updateGasButton(){
+
+ const gasButton=document.getElementById("gas");
+
+ if(keys.gas){
+
+  gasButton.textContent="🚀 自动加速中";
+  gasButton.classList.add("active");
+
+ }else{
+
+  gasButton.textContent="🚀 一键加速";
+  gasButton.classList.remove("active");
+ }
+}
+
+// 一键加速：点击切换
+document.getElementById("gas").addEventListener("click",()=>{
+
+ if(!running)return;
+
+ keys.gas=!keys.gas;
+
+ updateGasButton();
+
+});
+
+// 按住控制
+function bind(id,key){
+
+ const button=document.getElementById(id);
+
+ button.addEventListener("pointerdown",e=>{
+
+  e.preventDefault();
+
+  keys[key]=true;
+
+  button.setPointerCapture(e.pointerId);
+
+ });
+
+ ["pointerup","pointercancel","lostpointercapture"].forEach(ev=>{
+
+  button.addEventListener(ev,()=>{
+
+   keys[key]=false;
+
+  });
+
+ });
+}
+
+bind("left","left");
+bind("right","right");
+bind("brake","brake");
+
+// 键盘控制
+window.addEventListener("keydown",e=>{
+
+ if(e.key==="ArrowLeft")keys.left=true;
+ if(e.key==="ArrowRight")keys.right=true;
+ if(e.key==="ArrowUp"){
+  keys.gas=true;
+  updateGasButton();
+ }
+ if(e.key==="ArrowDown")keys.brake=true;
+
+});
+
+window.addEventListener("keyup",e=>{
+
+ if(e.key==="ArrowLeft")keys.left=false;
+ if(e.key==="ArrowRight")keys.right=false;
+
+ if(e.key==="ArrowUp"){
+  keys.gas=false;
+  updateGasButton();
+ }
+
+ if(e.key==="ArrowDown")keys.brake=false;
+
+});
+
+// 失去焦点时停止方向和刹车
+window.addEventListener("blur",()=>{
+
+ keys.left=false;
+ keys.right=false;
+ keys.brake=false;
+
+});
+
+// 重新开始
+function start(){
+
+ cancelAnimationFrame(animation);
+
+ player=0;
+ speed=0;
+ distance=0;
+ score=0;
+ road=0;
+ tilt=0;
+ spawn=0;
+
+ obstacles=[];
+
+ keys={
+  left:false,
+  right:false,
+  gas:false,
+  brake:false
+ };
+
+ updateGasButton();
+
+ running=true;
+
+ last=performance.now();
+
+ animation=requestAnimationFrame(update);
+}
+
+document.getElementById("restart").onclick=start;
+
+// 启动游戏
+draw();
+start();
+
+</script>
+
+<script type="module">
+import { Client } from "https://esm.sh/colyseus.js@0.16.5";
+
+const btn=document.getElementById("matchBtn");
+const status=document.getElementById("netStatus");
+let room=null;
+let timer=null;
+
+const configuredServerUrl=window.RACE_SERVER_URL ||
+ document.querySelector('meta[name="race-server-url"]').content;
+const SERVER_URL=configuredServerUrl.trim() ||
+ (location.host ? `${location.protocol==="https:"?"wss":"ws"}://${location.host}` : "");
+
+function say(message){
+ status.textContent=message;
+}
+
+function stopSync(){
+ if(timer!==null){
+  clearInterval(timer);
+  timer=null;
+ }
+}
+
+function clearRoomState(){
+ stopSync();
+ room=null;
+ window.mySessionId=null;
+ window.setRacePlayers([]);
+ btn.textContent="🌍 开始全球匹配";
+}
+
+btn.addEventListener("click",async()=>{
+ if(room){
+  const currentRoom=room;
+  btn.disabled=true;
+  say("正在退出多人比赛…");
+  stopSync();
+  try{
+   await currentRoom.leave();
+   say("已退出多人比赛｜单人模式可正常游玩");
+  }catch(error){
+   console.error(error);
+   say("退出比赛失败，请检查网络连接后重试。");
+  }finally{
+   if(room===currentRoom)clearRoomState();
+   btn.disabled=false;
+  }
+  return;
+ }
+
+ if(!SERVER_URL){
+  say("还差服务器网址：部署 server 后，把 wss:// 网址填入 index.html 的 SERVER_URL。");
+  return;
+ }
+
+ btn.disabled=true;
+ say("正在连接全球匹配服务器…");
+
+ try{
+  const client=new Client(SERVER_URL);
+  const joinedRoom=await client.joinOrCreate("race");
+  room=joinedRoom;
+  window.mySessionId=joinedRoom.sessionId;
+  btn.textContent="退出多人比赛";
+  say("已进入房间，等待其他车手…");
+
+  joinedRoom.onStateChange(state=>{
+   const list=[];
+   if(state.players && state.players.forEach){
+    state.players.forEach((player,sessionId)=>{
+     list.push({
+      sessionId,
+      lane:player.lane,
+      speed:player.speed,
+      distance:player.distance
+     });
+    });
+   }
+   window.setRacePlayers(list);
+   say(`多人比赛进行中｜房间人数：${list.length}/4`);
+  });
+
+  joinedRoom.onLeave(()=>{
+   if(room===joinedRoom){
+    clearRoomState();
+    say("连接已结束｜单人模式可继续游玩");
+   }
+  });
+
+  timer=setInterval(()=>{
+   if(room===joinedRoom){
+    joinedRoom.send("drive",window.getRaceSnapshot());
+   }
+  },100);
+ }catch(error){
+  room=null;
+  say("连接失败：请检查服务器是否已部署、网址是否正确，以及网页是否通过 HTTPS 访问。");
+  console.error(error);
+ }finally{
+  btn.disabled=false;
+ }
+});
+</script>
+</body>
+</html>
